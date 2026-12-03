@@ -614,6 +614,39 @@ def case_fresh_stale_dated(ctx: Ctx) -> list[str]:
     return problems
 
 
+def _write_ledger(ctx: Ctx, confirmed: str) -> None:
+    (ctx.project / "hidden_files" / "文書確認台帳.md").write_text(
+        "# 文書確認台帳\n\n"
+        "| 対象文書 | 更新日 | 確認日 | 確認結果 |\n"
+        "|---|---|---|---|\n"
+        f"| hidden_files/メモ.md | 2020-01-01 | {confirmed} | 確認した |\n",
+        encoding="utf-8")
+
+
+def case_fresh_dated_confirmed(ctx: Ctx) -> list[str]:
+    from datetime import date
+    problems: list[str] = []
+    (ctx.project / "hidden_files" / "メモ.md").write_text(
+        "# メモ\n\n現況（2020-01-01 時点）です。\n", encoding="utf-8")
+    _write_ledger(ctx, date.today().isoformat())
+    code, out = ctx.run()
+    if code != 0:
+        problems.append(f"終了コードが {code} (期待: 0)")
+    if "2020-01-01" in out:
+        problems.append("確認台帳で確認済みの文書に鮮度警告が出ました")
+    return problems
+
+
+def case_fresh_dated_confirmation_stale(ctx: Ctx) -> list[str]:
+    problems: list[str] = []
+    (ctx.project / "hidden_files" / "メモ.md").write_text(
+        "# メモ\n\n現況（2020-01-01 時点）です。\n", encoding="utf-8")
+    _write_ledger(ctx, "2020-06-01")
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 0, "2020-01-01")
+    return problems
+
+
 def case_fresh_structure_divergence(ctx: Ctx) -> list[str]:
     problems: list[str] = []
     ctx.run()  # 基準の状態を作る
@@ -763,6 +796,8 @@ CASES: dict[str, tuple] = {
     "fresh_self_count_mismatch": (case_fresh_self_count_mismatch, ["fresh"]),
     "fresh_pointer_stale": (case_fresh_pointer_stale, ["fresh"]),
     "fresh_stale_dated": (case_fresh_stale_dated, ["fresh"]),
+    "fresh_dated_confirmed": (case_fresh_dated_confirmed, ["fresh"]),
+    "fresh_dated_confirmation_stale": (case_fresh_dated_confirmation_stale, ["fresh"]),
     "fresh_structure_divergence": (case_fresh_structure_divergence, ["fresh", "state"]),
     "fresh_parts_list_mismatch": (case_fresh_parts_list_mismatch, ["fresh"]),
     "distribution_ok": (case_distribution_ok, ["check_project"]),

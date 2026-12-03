@@ -17,7 +17,10 @@
 - 現行ポインタ: GitHub登録の同期元が、実在する配布版の中で
   最新版を指していない場合に警告する。
 - 日付つき現況の経年: 「YYYY-MM-DD 時点」と書かれた記述が
-  30日を超えたら見直し候補として警告する。
+  30日を超えたら見直し候補として警告する。ただし、その文書が
+  プロジェクトの文書確認台帳 (hidden_files/文書確認台帳.md) に
+  確認日つきで登録され、確認日が記述の日付以降かつ30日以内
+  なら、確認済みとして警告しない。
 """
 
 from __future__ import annotations
@@ -35,6 +38,8 @@ DATED_RE = re.compile(r"(\d{4}-\d{2}-\d{2})\s*時点")
 SYNC_RE = re.compile(r"^-\s*同期元[:：]\s*(.+)$", flags=re.MULTILINE)
 DIST_RE = re.compile(r"配布版_v(\d+)\.(\d+)\.(\d+)$")
 STALE_DAYS = 30
+LEDGER_REL = Path("hidden_files") / "文書確認台帳.md"
+CELL_DATE_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 
 
 def _disp(path: Path) -> str:
@@ -169,29 +174,77 @@ def _check_sync_pointer(res: Results, project: Path) -> None:
                  f"配布版 {newest[1]} があります")
 
 
+def _load_confirmations(project: Path) -> dict[str, date]:
+    """文書確認台帳から、対象文書ごとの最新の確認日を読み取る。
+
+    台帳はプロジェクトの hidden_files/文書確認台帳.md に置く表で、
+    1列目が対象文書 (プロジェクト相対パス)、3列目が確認日
+    (セル内の最初の YYYY-MM-DD を読む)。同じ文書に複数の行が
+    あれば最も新しい確認日を採る。台帳が読めない・行の形式が
+    合わない場合はその行を無視する (登録なしとして扱い、
+    警告側に倒す)。
+    """
+    text = _read(project / LEDGER_REL)
+    found: dict[str, date] = {}
+    if text is None:
+        return found
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if len(cells) < 3:
+            continue
+        target = cells[0].strip("`")
+        match = CELL_DATE_RE.search(cells[2])
+        if not target or not match:
+            continue
+        try:
+            confirmed = date.fromisoformat(match.group(1))
+        except ValueError:
+            continue
+        if target not in found or confirmed > found[target]:
+            found[target] = confirmed
+    return found
+
+
+def _dated_warnings(res: Results, doc: Path, text: str,
+                    confirmed: date | None, today: date) -> None:
+    for found in sorted(set(DATED_RE.findall(text))):
+        try:
+            stated = date.fromisoformat(found)
+        except ValueError:
+            continue
+        age = (today - stated).days
+        if age <= STALE_DAYS:
+            continue
+        if (confirmed is not None and stated <= confirmed <= today
+                and (today - confirmed).days <= STALE_DAYS):
+            continue  # 確認台帳で確認済み (確認から30日は再確認不要)
+        res.warn(f"[鮮度] {_disp(doc)}: 「{found} 時点」の記述が"
+                 f" {age} 日経過しています (見直し候補)")
+
+
 def _check_dated(res: Results) -> None:
-    docs = []
+    today = datetime.now().date()
     rules = AUDIT_DIR / "監査ルール.md"
     if rules.is_file():
-        docs.append(rules)
+        text = _read(rules)
+        if text is not None:
+            _dated_warnings(res, rules, text, None, today)
     for project in _projects():
-        docs.extend(sorted(project.rglob("*.md")))
-    if GOALS_DIR.is_dir():
-        docs.extend(sorted(GOALS_DIR.glob("*/GOAL.md")))
-    today = datetime.now().date()
-    for doc in docs:
-        text = _read(doc)
-        if text is None:
-            continue
-        for found in sorted(set(DATED_RE.findall(text))):
-            try:
-                stated = date.fromisoformat(found)
-            except ValueError:
+        confirmations = _load_confirmations(project)
+        for doc in sorted(project.rglob("*.md")):
+            text = _read(doc)
+            if text is None:
                 continue
-            age = (today - stated).days
-            if age > STALE_DAYS:
-                res.warn(f"[鮮度] {_disp(doc)}: 「{found} 時点」の記述が"
-                         f" {age} 日経過しています (見直し候補)")
+            rel = doc.relative_to(project).as_posix()
+            _dated_warnings(res, doc, text, confirmations.get(rel), today)
+    if GOALS_DIR.is_dir():
+        for doc in sorted(GOALS_DIR.glob("*/GOAL.md")):
+            text = _read(doc)
+            if text is not None:
+                _dated_warnings(res, doc, text, None, today)
 
 
 def check_freshness(res: Results, prev_fps: dict, cur_fps: dict) -> None:
