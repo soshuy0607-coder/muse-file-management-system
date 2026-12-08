@@ -647,6 +647,110 @@ def case_fresh_dated_confirmation_stale(ctx: Ctx) -> list[str]:
     return problems
 
 
+def _add_budget(ctx: Ctx, *, state_date: str | None = None,
+                cron_enabled: bool = True, settings: str | None = None,
+                with_state: bool = True, with_cron: bool = True) -> None:
+    goal_dir = ctx.workspace / "goals" / "null"
+    hidden = goal_dir / "hidden_files"
+    hidden.mkdir(parents=True)
+    (goal_dir / "GOAL.md").write_text(
+        "# nullゴール\n\nGoal ID: goal_null000000001\n\n担当プロジェクト：なし\n",
+        encoding="utf-8")
+    named = goal_dir / "nullゴール"
+    named.mkdir()
+    os.symlink("../GOAL.md", named / "GOAL.md")
+    (hidden / "token_budget.sh").write_text("#!/bin/bash\n# テスト用\n", encoding="utf-8")
+    if with_state:
+        (hidden / "token_budget_state.json").write_text(
+            json.dumps({"date": state_date, "mode": "NORMAL"}), encoding="utf-8")
+    if with_cron:
+        cron_dir = goal_dir / "crons" / "daily"
+        cron_dir.mkdir(parents=True)
+        (cron_dir / "token-budget-daily__daily@083742.md").write_text(
+            "---\nid: token-budget-daily\ntitle: トークン予算の日次確認\n"
+            f"enabled: {'true' if cron_enabled else 'false'}\n"
+            "owner: goal:null\nmode: task\n---\n本文\n", encoding="utf-8")
+    if settings is not None:
+        (hidden / "token_budget_settings.json").write_text(settings, encoding="utf-8")
+
+
+def case_budget_ok(ctx: Ctx) -> list[str]:
+    from datetime import date
+    problems: list[str] = []
+    _add_budget(ctx, state_date=date.today().isoformat())
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 0, "判定: 問題なし")
+    if "[予算]" in out:
+        problems.append("揃っているのにトークン予算の指摘が出ました")
+    return problems
+
+
+def case_budget_missing_state(ctx: Ctx) -> list[str]:
+    problems: list[str] = []
+    _add_budget(ctx, with_state=False)
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 1, "状態ファイルがありません")
+    return problems
+
+
+def case_budget_stale_state(ctx: Ctx) -> list[str]:
+    problems: list[str] = []
+    _add_budget(ctx, state_date="2020-01-01")
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 0, "日次確認が止まっている可能性")
+    return problems
+
+
+def case_budget_disabled(ctx: Ctx) -> list[str]:
+    problems: list[str] = []
+    _add_budget(ctx, with_state=False, with_cron=False,
+                settings='{"enabled": false}')
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 0, "判定: 問題なし")
+    if "[予算]" in out:
+        problems.append("オフ設定なのにトークン予算の指摘が出ました")
+    return problems
+
+
+def case_budget_cron_disabled(ctx: Ctx) -> list[str]:
+    from datetime import date
+    problems: list[str] = []
+    _add_budget(ctx, state_date=date.today().isoformat(), cron_enabled=False)
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 1, "無効化されています")
+    return problems
+
+
+def _add_budget_hook(ctx: Ctx, enabled: bool) -> None:
+    defs = ctx.home / "hooks" / "definitions"
+    defs.mkdir(parents=True)
+    (defs / "token-budget-daily.json").write_text(
+        json.dumps({"id": "token-budget-daily", "enabled": enabled}),
+        encoding="utf-8")
+
+
+def case_budget_hook_ok(ctx: Ctx) -> list[str]:
+    from datetime import date
+    problems: list[str] = []
+    _add_budget(ctx, state_date=date.today().isoformat(), with_cron=False)
+    _add_budget_hook(ctx, True)
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 0, "判定: 問題なし")
+    if "[予算]" in out:
+        problems.append("フック形式で揃っているのにトークン予算の指摘が出ました")
+    return problems
+
+
+def case_budget_hook_disabled(ctx: Ctx) -> list[str]:
+    from datetime import date
+    problems: list[str] = []
+    _add_budget(ctx, state_date=date.today().isoformat(), with_cron=False)
+    _add_budget_hook(ctx, False)
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 1, "無効化されています")
+    return problems
+
+
 def case_fresh_structure_divergence(ctx: Ctx) -> list[str]:
     problems: list[str] = []
     ctx.run()  # 基準の状態を作る
@@ -798,6 +902,13 @@ CASES: dict[str, tuple] = {
     "fresh_stale_dated": (case_fresh_stale_dated, ["fresh"]),
     "fresh_dated_confirmed": (case_fresh_dated_confirmed, ["fresh"]),
     "fresh_dated_confirmation_stale": (case_fresh_dated_confirmation_stale, ["fresh"]),
+    "budget_ok": (case_budget_ok, ["fresh"]),
+    "budget_missing_state": (case_budget_missing_state, ["fresh"]),
+    "budget_stale_state": (case_budget_stale_state, ["fresh"]),
+    "budget_disabled": (case_budget_disabled, ["fresh"]),
+    "budget_cron_disabled": (case_budget_cron_disabled, ["fresh"]),
+    "budget_hook_ok": (case_budget_hook_ok, ["fresh"]),
+    "budget_hook_disabled": (case_budget_hook_disabled, ["fresh"]),
     "fresh_structure_divergence": (case_fresh_structure_divergence, ["fresh", "state"]),
     "fresh_parts_list_mismatch": (case_fresh_parts_list_mismatch, ["fresh"]),
     "distribution_ok": (case_distribution_ok, ["check_project"]),
