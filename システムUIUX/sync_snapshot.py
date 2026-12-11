@@ -223,6 +223,8 @@ def main() -> int:
             info = listed.get(f"{folder.parent.name}/{folder.name}", {})
             projects.append({
                 "folder": folder.name,
+                "parent": folder.parent.name,
+                "path": f"projects/{folder.parent.name}/{folder.name}",
                 "name": info.get("name", folder.name),
                 "chat": info.get("chat"),
                 "chat_id": info.get("chat_id"),
