@@ -1,15 +1,19 @@
-"""システムUI/UX用スナップショット生成。
+"""システムUI/UX生成。
 
-ワークスペースの構成・台帳・監査結果を1つのJSONに集約する。
-スペースはこのJSONだけを表示し、実ファイルシステムは読まない。
-標準ライブラリのみ。
+ワークスペースの構成・台帳・監査結果を自動認識してスナップショット
+JSONに集約し、閲覧プログラム（viewer_template.html）に埋め込んだ
+単一HTMLを生成する。生成したHTMLを開くだけで確認できる。
+サーバーもスペースも不要。標準ライブラリのみ。
 
 使い方: python3 sync_snapshot.py [--no-audit] [--out PATH]
+        [--viewer-out PATH] [--no-viewer]
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
+import gzip
 import json
 import re
 import subprocess
@@ -199,6 +203,8 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--no-audit", action="store_true")
     parser.add_argument("--out", default=None)
+    parser.add_argument("--viewer-out", default=None)
+    parser.add_argument("--no-viewer", action="store_true")
     args = parser.parse_args()
 
     listed = parse_project_list()
@@ -294,11 +300,22 @@ def main() -> int:
         Path(__file__).resolve().parents[2]
         / "hidden_files" / "システムUIUX_snapshot.json")
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(snapshot, ensure_ascii=False), encoding="utf-8")
+    payload = json.dumps(snapshot, ensure_ascii=False)
+    out.write_text(payload, encoding="utf-8")
     print(f"wrote {out} ({out.stat().st_size / 1e6:.1f} MB, "
           f"projects={len(projects)} goals={len(goals)} "
           f"systems={len(snapshot['systems'])} "
           f"audit OK={audit['ok']} WARN={audit['warn']} ERROR={audit['error']})")
+    if not args.no_viewer:
+        template = Path(__file__).resolve().parent / "viewer_template.html"
+        b64 = base64.b64encode(
+            gzip.compress(payload.encode("utf-8"))).decode("ascii")
+        html = template.read_text(encoding="utf-8").replace(
+            "__SNAPSHOT_B64__", b64)
+        viewer = Path(args.viewer_out) if args.viewer_out else (
+            out.parent / "システムUIUX.html")
+        viewer.write_text(html, encoding="utf-8")
+        print(f"wrote {viewer} ({viewer.stat().st_size / 1e6:.1f} MB)")
     return 0
 
 
