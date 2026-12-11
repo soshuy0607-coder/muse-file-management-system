@@ -22,17 +22,39 @@ MEMORY_ENTRY_CHAR_LIMIT = 3000  # MEMORY.md の1項目の長さの目安 (字数
 ALLOWED_ROOT_FILES: set[str] = set()  # workspace直下にファイルは置かない
 ALLOWED_PROJECTS_FILES = {"PROJECT_LIST.md"}
 # プッシュの同期記録は同期元フォルダの隣が定位置 (監査ルール16)。
-# 同期元がプロジェクトフォルダ自身の場合、記録は projects/ 直下に来るため、
-# 基名と一致するプロジェクトフォルダが実在する場合に限り例外として許可する。
+# 同期元がプロジェクトフォルダ自身の場合、記録は親フォルダ直下に来るため、
+# 基名と一致するプロジェクトフォルダが親の中に実在する場合に限り例外として許可する。
 SYNC_RECORD_SUFFIX = ".muse-github-snapshot-sync.json"
 
 
-def is_project_sync_record(name: str) -> bool:
-    """projects/ 直下のファイル名が、実在プロジェクトの同期記録かどうか。"""
+def is_project_sync_record(name: str, parent: Path) -> bool:
+    """親フォルダ直下のファイル名が、実在プロジェクトの同期記録かどうか。"""
     if not name.endswith(SYNC_RECORD_SUFFIX):
         return False
     base = name[: -len(SYNC_RECORD_SUFFIX)]
-    return bool(base) and (PROJECTS / base).is_dir()
+    return bool(base) and (parent / base).is_dir()
+
+
+def parent_folders() -> list[Path]:
+    """projects/ 直下の親フォルダ (プロジェクト名のフォルダ) の一覧。"""
+    if not PROJECTS.is_dir():
+        return []
+    return [p for p in sorted(PROJECTS.iterdir())
+            if p.is_dir() and p.name != "_archive"]
+
+
+def project_folders() -> list[tuple[str, Path]]:
+    """実在プロジェクトの一覧 (projects/ からの相対パス, フォルダ)。
+
+    配置は projects/<プロジェクト名>/<プロジェクト名_テーマ>/。
+    同じプロジェクトのサイドチャットは1つの親フォルダにまとまる。
+    """
+    result: list[tuple[str, Path]] = []
+    for parent in parent_folders():
+        for inner in sorted(parent.iterdir()):
+            if inner.is_dir():
+                result.append((f"{parent.name}/{inner.name}", inner))
+    return result
 ALLOWED_PROJECT_FILES = {"INDEX.md", "chat.json"}
 # 直下に置けるのは入口とルール文書のみ。Git管理物（.git / .gitignore）は
 # バージョン管理の仕組みそのものなので例外として許可する（監査ルール13）。

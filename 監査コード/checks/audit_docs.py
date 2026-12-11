@@ -25,7 +25,8 @@ import re
 from datetime import date, datetime
 from pathlib import Path
 
-from audit_common import AUDIT_DIR, GOALS_DIR, HOME_DIR, LIST_FILE, PROJECTS, ROOT, Results
+from audit_common import (AUDIT_DIR, GOALS_DIR, HOME_DIR, LIST_FILE,
+                          PROJECTS, ROOT, Results, project_folders)
 from audit_cross import parse_project_list
 
 ADDON = {"name": "文書品質", "order": 30}
@@ -186,10 +187,7 @@ def _read(path: Path) -> str | None:
 
 
 def _projects() -> list[Path]:
-    if not PROJECTS.is_dir():
-        return []
-    return [p for p in sorted(PROJECTS.iterdir())
-            if p.is_dir() and p.name != "_archive"]
+    return [path for _rel, path in project_folders()]
 
 
 def _check_self_counts(res: Results, doc: Path, text: str) -> None:
@@ -367,7 +365,7 @@ def _check_dated(res: Results) -> None:
         archived = {folder for folder, row in parse_project_list(list_text).items()
                     if row.get("status") == "アーカイブ"}
     for project in _projects():
-        if project.name in archived:
+        if project.relative_to(PROJECTS).as_posix() in archived:
             continue  # アーカイブ済みの日付つき記述は履歴であり、鮮度の対象外
         confirmations = _load_confirmations(project)
         for doc in sorted(project.rglob("*.md")):

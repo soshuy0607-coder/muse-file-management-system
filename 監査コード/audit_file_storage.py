@@ -29,6 +29,8 @@ from audit_common import (  # noqa: E402
     ALLOWED_AUDIT_FILES,
     ALLOWED_PROJECTS_FILES,
     is_project_sync_record,
+    parent_folders,
+    project_folders,
     ALLOWED_ROOT_FILES,
     ARCHIVE,
     AUDIT_DIR,
@@ -254,16 +256,29 @@ def main() -> int:
         report(res, verbose=verbose)
         return 1
 
-    # projects/ 直下のファイルは PROJECT_LIST.md のみ
-    # 例外: 同期元がプロジェクトフォルダ自身のプッシュ同期記録は、その隣
-    # (= projects/ 直下) が定位置 (監査ルール16・第3節ルール2の例外)。
+    # projects/ 直下のファイルは PROJECT_LIST.md のみ。
+    # 直下のフォルダは親フォルダ (プロジェクト名) で、その中身は
+    # プロジェクトフォルダだけ。例外: 同期元がプロジェクトフォルダ
+    # 自身のプッシュ同期記録は、その隣 (= 親フォルダ直下) が定位置
+    # (監査ルール16・第3節ルール2の例外)。
     loose = [e.name for e in sorted(PROJECTS.iterdir())
-             if e.is_file() and e.name not in ALLOWED_PROJECTS_FILES
-             and not is_project_sync_record(e.name)]
+             if e.is_file() and e.name not in ALLOWED_PROJECTS_FILES]
     for fname in loose:
         res.error(f"[直置き] projects直下に許可されていないファイルがあります: {fname}")
     if not loose:
         res.ok("[直置き] projects直下のファイルは一覧のみ")
+    for parent in parent_folders():
+        inners = [e for e in sorted(parent.iterdir()) if e.is_dir()]
+        for entry in sorted(parent.iterdir()):
+            if entry.is_file() and not is_project_sync_record(entry.name, parent):
+                res.error(f"[直置き] {parent.name}: 親フォルダ直下に許可されていない"
+                          f"ファイルがあります: {entry.name}")
+        if not inners:
+            res.error(f"[構成] {parent.name}: 親フォルダにプロジェクトがありません")
+        for inner in inners:
+            if not inner.name.startswith(parent.name + "_"):
+                res.error(f"[命名] {parent.name}/{inner.name}: フォルダ名が"
+                          f"親フォルダ名「{parent.name}」で始まっていません")
 
     # 増分監査: 変化のないプロジェクトは個別チェックを省略し、
     # 前回の問題は引き継いで表示する。判断はコード自身が行う。
@@ -308,13 +323,14 @@ def main() -> int:
                              "problems": problems,
                              "fresh_base": fresh_base(project)}
 
-    # 実在プロジェクト (相対パス -> フォルダ)。アーカイブは _archive/<名前>
+    # 実在プロジェクト (相対パス -> フォルダ)。配置は
+    # projects/<プロジェクト名>/<プロジェクト名_テーマ>/。
+    # アーカイブは _archive/<名前> のまま。
     disk: dict[str, Path] = {}
     ctx.disk = disk
-    projects = [p for p in sorted(PROJECTS.iterdir()) if p.is_dir() and p.name != "_archive"]
-    for project in projects:
-        disk[project.name] = project
-        process(project, project.name)
+    for rel, project in project_folders():
+        disk[rel] = project
+        process(project, rel)
     archived = []
     if ARCHIVE.is_dir():
         archived = [p for p in sorted(ARCHIVE.iterdir()) if p.is_dir()]
@@ -343,7 +359,8 @@ def main() -> int:
             except Exception as exc:  # 部品の不具合で監査全体を止めない
                 res.error(f"[追加システム] {addon.name}: 部品の実行に失敗しました: {exc!r}")
 
-    report(res, len(projects), [p.name for p in projects], len(archived), verbose)
+    names = [rel.split('/')[-1] for rel in disk if not rel.startswith('_archive/')]
+    report(res, len(names), names, len(archived), verbose)
     return 1 if res.errors else 0
 
 

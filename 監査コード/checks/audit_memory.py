@@ -89,7 +89,7 @@ def check_sizes(res: Results) -> None:
             res.warn(f"{msg}（{note}）")
 
 
-_MGMT_HIDDEN = ("projects", "ファイル管理システム_監査システム管理", "hidden_files")
+_MGMT_HIDDEN = ("projects", "ファイル管理システム", "ファイル管理システム_監査システム管理", "hidden_files")
 
 _ANCHOR_PATTERNS = (
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",  # UUID

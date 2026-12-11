@@ -98,7 +98,7 @@ def _load_declarations(res: Results) -> dict[str, dict[str, str]]:
     decls: dict[str, dict[str, str]] = {}
     if not PROJECTS.is_dir():
         return decls
-    for path in sorted(PROJECTS.glob(f"*/{DECL_DIR.as_posix()}/*.md")):
+    for path in sorted(PROJECTS.glob(f"*/*/{DECL_DIR.as_posix()}/*.md")):
         try:
             fields = _parse_fields(path.read_text(encoding="utf-8"))
         except OSError:
@@ -120,7 +120,7 @@ def _load_registry(res: Results) -> dict[str, dict[str, str]] | None:
     """台帳を名前→行で返す。台帳が無ければ None (照合しない)。"""
     if not PROJECTS.is_dir():
         return None
-    candidates = sorted(PROJECTS.glob(f"*/hidden_files/{REGISTRY_NAME}"))
+    candidates = sorted(PROJECTS.glob(f"*/*/hidden_files/{REGISTRY_NAME}"))
     if not candidates:
         return None
     if len(candidates) > 1:

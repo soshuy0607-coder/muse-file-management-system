@@ -30,7 +30,7 @@ LIST_TEXT = """# プロジェクト一覧
 
 | フォルダ | プロジェクト名 | チャット名 | チャットID | 担当ゴール | 状態 |
 |---|---|---|---|---|---|
-| `テスト_サンプル` | テスト | テスト_サンプル | chat-id-0001 | テストゴール（goal_test000000001） | 進行中 |
+| `テスト/テスト_サンプル` | テスト | テスト_サンプル | chat-id-0001 | テストゴール（goal_test000000001） | 進行中 |
 """
 
 GOAL_TEXT = """# テストゴール
@@ -55,7 +55,7 @@ REPO_TEXT = """# GitHub登録
 - 既定ブランチ：main
 - 公開範囲：private
 - 同期元：files
-- 履歴：../../監査コード
+- 履歴：../../../監査コード
 """
 
 
@@ -66,7 +66,7 @@ class Ctx:
         self.root = root
         self.home = root / "home"
         self.workspace = self.home / "workspace"
-        self.project = self.workspace / "projects" / "テスト_サンプル"
+        self.project = self.workspace / "projects" / "テスト" / "テスト_サンプル"
         self._build()
 
     def _build(self) -> None:
@@ -149,9 +149,9 @@ def case_root_loose_file(ctx: Ctx) -> list[str]:
 
 
 def case_projects_sync_record_ok(ctx: Ctx) -> list[str]:
-    # 同期元がプロジェクトフォルダ自身の同期記録は projects/ 直下が定位置
+    # 同期元がプロジェクトフォルダ自身の同期記録は親フォルダ直下が定位置
     problems: list[str] = []
-    rec = ctx.workspace / "projects" / (ctx.project.name + ".muse-github-snapshot-sync.json")
+    rec = ctx.project.parent / (ctx.project.name + ".muse-github-snapshot-sync.json")
     rec.write_text("[]", encoding="utf-8")
     code, out = ctx.run()
     ctx.expect(problems, code, out, 0, "判定: 問題なし")
@@ -161,7 +161,7 @@ def case_projects_sync_record_ok(ctx: Ctx) -> list[str]:
 def case_projects_sync_record_stray(ctx: Ctx) -> list[str]:
     # 基名と一致するプロジェクトが無い同期記録もどきは従来どおり直置きエラー
     problems: list[str] = []
-    rec = ctx.workspace / "projects" / "存在しない_プロジェクト.muse-github-snapshot-sync.json"
+    rec = ctx.project.parent / "存在しない_プロジェクト.muse-github-snapshot-sync.json"
     rec.write_text("[]", encoding="utf-8")
     code, out = ctx.run()
     ctx.expect(problems, code, out, 1, "[直置き]")
@@ -357,7 +357,7 @@ def case_github_stray_file(ctx: Ctx) -> list[str]:
 def case_github_history_missing(ctx: Ctx) -> list[str]:
     problems: list[str] = []
     gh = ctx.add_github()
-    (gh / "REPO.md").write_text(REPO_TEXT.replace("- 履歴：../../監査コード\n", ""), encoding="utf-8")
+    (gh / "REPO.md").write_text(REPO_TEXT.replace("- 履歴：../../../監査コード\n", ""), encoding="utf-8")
     code, out = ctx.run()
     ctx.expect(problems, code, out, 1, "「履歴：」の記載がありません")
     return problems
@@ -366,7 +366,7 @@ def case_github_history_missing(ctx: Ctx) -> list[str]:
 def case_github_history_not_a_repo(ctx: Ctx) -> list[str]:
     problems: list[str] = []
     gh = ctx.add_github()
-    (gh / "REPO.md").write_text(REPO_TEXT.replace("- 履歴：../../監査コード", "- 履歴：files"), encoding="utf-8")
+    (gh / "REPO.md").write_text(REPO_TEXT.replace("- 履歴：../../../監査コード", "- 履歴：files"), encoding="utf-8")
     code, out = ctx.run()
     ctx.expect(problems, code, out, 1, "Git リポジトリではありません")
     return problems
@@ -507,7 +507,7 @@ def case_size_autocopy(ctx: Ctx) -> list[str]:
 
 
 def _add_mgmt_project(ctx: Ctx) -> Path:
-    proj = ctx.workspace / "projects" / "ファイル管理システム_監査システム管理"
+    proj = ctx.workspace / "projects" / "ファイル管理システム" / "ファイル管理システム_監査システム管理"
     for d in ("files", "inputs", "hidden_files"):
         (proj / d).mkdir(parents=True, exist_ok=True)
     (proj / "INDEX.md").write_text(MGMT_INDEX_TEXT, encoding="utf-8")
@@ -517,7 +517,7 @@ def _add_mgmt_project(ctx: Ctx) -> Path:
     list_path = ctx.workspace / "projects" / "PROJECT_LIST.md"
     if "chat-id-0002" not in list_path.read_text(encoding="utf-8"):
         list_path.write_text(
-            LIST_TEXT + "| `ファイル管理システム_監査システム管理` | ファイル管理システム | ファイル管理システム_監査システム管理 | chat-id-0002 | なし | 進行中 |\n",
+            LIST_TEXT + "| `ファイル管理システム/ファイル管理システム_監査システム管理` | ファイル管理システム | ファイル管理システム_監査システム管理 | chat-id-0002 | なし | 進行中 |\n",
             encoding="utf-8")
     return proj
 
@@ -993,6 +993,23 @@ def case_addon_per_project_carry(ctx: Ctx) -> list[str]:
     return problems
 
 
+
+def case_parent_layout(ctx: Ctx) -> list[str]:
+    # 親フォルダ直下のファイルと、親名で始まらない内側フォルダはエラー
+    problems: list[str] = []
+    (ctx.project.parent / "loose.txt").write_text("x", encoding="utf-8")
+    stray = ctx.project.parent / "別の名前_テーマ"
+    for d in ("files", "inputs", "hidden_files"):
+        (stray / d).mkdir(parents=True)
+    (stray / "INDEX.md").write_text(
+        INDEX_TEXT.replace("テスト_サンプル", "別の名前_テーマ"), encoding="utf-8")
+    (stray / "chat.json").write_text(
+        json.dumps({"chat_name": "別の名前_テーマ", "chat_id": "chat-id-0009"}),
+        encoding="utf-8")
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 1, "親フォルダ直下", "親フォルダ名「テスト」で始まっていません")
+    return problems
+
 # ケース名 -> (関数, 対象部品)。common は全ケース共通で暗黙に対象。
 CASES: dict[str, tuple] = {
     "healthy": (case_healthy, ["check_project", "cross", "shelf", "entry", "state"]),
@@ -1063,4 +1080,5 @@ CASES: dict[str, tuple] = {
     "addon_row_without_declaration": (case_addon_row_without_declaration, ["addons"]),
     "addon_missing_module": (case_addon_missing_module, ["addons"]),
     "addon_per_project_carry": (case_addon_per_project_carry, ["addons", "state"]),
+    "parent_layout": (case_parent_layout, ["entry"]),
 }
