@@ -30,9 +30,9 @@ def parse_project_list(text: str) -> dict[str, dict[str, str]]:
     return entries
 
 
-def collect_project_info(project: Path) -> dict[str, str]:
+def collect_project_info(project: Path) -> dict:
     """一覧照合用に INDEX.md と chat.json から情報を集める。"""
-    info: dict[str, str] = {}
+    info: dict = {}
     index = project / "INDEX.md"
     if index.is_file():
         try:
@@ -57,6 +57,10 @@ def collect_project_info(project: Path) -> dict[str, str]:
                     info["actual_chat"] = str(data["chat_name"])
                 if data.get("chat_id"):
                     info["actual_chat_id"] = str(data["chat_id"])
+                if "archived" in data:
+                    # 状態欄との照合用。真偽値でない場合はそのまま保持し、
+                    # 照合側で形式エラーとして拾う
+                    info["archived"] = data["archived"]
         except (json.JSONDecodeError, UnicodeDecodeError, OSError):
             pass  # 読めない場合は情報なしとして扱う (検出は個別チェックの役目)
     return info

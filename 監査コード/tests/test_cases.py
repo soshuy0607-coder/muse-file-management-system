@@ -294,6 +294,61 @@ def case_list_malformed_row(ctx: Ctx) -> list[str]:
     return problems
 
 
+def case_list_status_invalid(ctx: Ctx) -> list[str]:
+    problems: list[str] = []
+    path = ctx.workspace / "projects" / "PROJECT_LIST.md"
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        " | 進行中 |", " | 保留中 |"), encoding="utf-8")
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 1, "状態欄「保留中」")
+    return problems
+
+
+def case_list_archived_flag_mismatch(ctx: Ctx) -> list[str]:
+    problems: list[str] = []
+    (ctx.project / "chat.json").write_text(
+        json.dumps({"chat_name": "テスト_サンプル", "chat_id": "chat-id-0001",
+                    "archived": True}),
+        encoding="utf-8")
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 1, "archived=true が一覧の状態欄「進行中」と一致しません")
+    return problems
+
+
+def case_list_archived_flag_not_bool(ctx: Ctx) -> list[str]:
+    problems: list[str] = []
+    (ctx.project / "chat.json").write_text(
+        json.dumps({"chat_name": "テスト_サンプル", "chat_id": "chat-id-0001",
+                    "archived": "yes"}),
+        encoding="utf-8")
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 1, "archived は真偽値でなければなりません")
+    return problems
+
+
+def case_list_archived_flag_ok(ctx: Ctx) -> list[str]:
+    problems: list[str] = []
+    (ctx.project / "chat.json").write_text(
+        json.dumps({"chat_name": "テスト_サンプル", "chat_id": "chat-id-0001",
+                    "archived": False}),
+        encoding="utf-8")
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 0, "判定: 問題なし")
+    return problems
+
+
+def case_list_archive_folder_status_mismatch(ctx: Ctx) -> list[str]:
+    problems: list[str] = []
+    dest = ctx.workspace / "projects" / "_archive" / "テスト_サンプル"
+    ctx.project.rename(dest)
+    path = ctx.workspace / "projects" / "PROJECT_LIST.md"
+    path.write_text(path.read_text(encoding="utf-8").replace(
+        "`テスト/テスト_サンプル`", "`_archive/テスト_サンプル`"), encoding="utf-8")
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 1, "_archive 配下のプロジェクトの状態欄は「アーカイブ」")
+    return problems
+
+
 def case_goal_assignment_mismatch(ctx: Ctx) -> list[str]:
     problems: list[str] = []
     path = ctx.workspace / "projects" / "PROJECT_LIST.md"
@@ -1137,6 +1192,11 @@ CASES: dict[str, tuple] = {
     "ambiguous_filename": (case_ambiguous_filename, ["check_project"]),
     "list_row_missing": (case_list_row_missing, ["cross"]),
     "list_malformed_row": (case_list_malformed_row, ["cross"]),
+    "list_status_invalid": (case_list_status_invalid, ["cross", "entry"]),
+    "list_archived_flag_mismatch": (case_list_archived_flag_mismatch, ["cross", "entry"]),
+    "list_archived_flag_not_bool": (case_list_archived_flag_not_bool, ["cross", "entry"]),
+    "list_archived_flag_ok": (case_list_archived_flag_ok, ["cross", "entry"]),
+    "list_archive_folder_status_mismatch": (case_list_archive_folder_status_mismatch, ["cross", "entry"]),
     "goal_assignment_mismatch": (case_goal_assignment_mismatch, ["cross"]),
     "goal_dir_without_goalmd": (case_goal_dir_without_goalmd, ["entry"]),
     "goal_named_folder_missing": (case_goal_named_folder_missing, ["entry"]),

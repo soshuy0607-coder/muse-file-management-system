@@ -117,6 +117,14 @@ def check_list_cross(res: Results, disk: dict[str, Path]) -> None:
         if row["chat_id"] in seen_chat_ids:
             res.error(f"[一覧] チャットIDが重複しています: {row['chat_id']}")
         seen_chat_ids.add(row["chat_id"])
+        if row["status"] not in ("進行中", "アーカイブ"):
+            res.error(
+                f"[一覧] {rel}: 状態欄「{row['status']}」は「進行中」か"
+                "「アーカイブ」のどちらかでなければなりません")
+        elif rel.startswith("_archive/") and row["status"] != "アーカイブ":
+            res.error(
+                f"[一覧] {rel}: _archive 配下のプロジェクトの状態欄は"
+                f"「アーカイブ」でなければなりません (現在: {row['status']})")
         if rel not in disk:
             res.error(f"[一覧] 一覧にあるが実在しないプロジェクトです: {rel}")
     for rel, project in disk.items():
@@ -135,6 +143,18 @@ def check_list_cross(res: Results, disk: dict[str, Path]) -> None:
         if expected_id and row["chat_id"] != expected_id:
             res.error(
                 f"[一覧] {rel}: 一覧に書かれていないチャットです (ID: {expected_id})")
+        # chat.json の archived フラグと状態欄の照合 (フラグが無い場合は対象外)
+        if "archived" in info:
+            flag = info["archived"]
+            if not isinstance(flag, bool):
+                res.error(
+                    f"[一覧] {rel}: chat.json の archived は真偽値でなければ"
+                    f"なりません (現在: {flag!r})")
+            elif row["status"] in ("進行中", "アーカイブ") and \
+                    flag != (row["status"] == "アーカイブ"):
+                res.error(
+                    f"[一覧] {rel}: chat.json の archived={str(flag).lower()} が"
+                    f"一覧の状態欄「{row['status']}」と一致しません")
         # 担当ゴールの一致 (IDをキーの集合で照合)
         if "goal_raw" not in info:
             res.error(f"[ゴール] {rel}: INDEXに担当ゴールの記載がありません (無い場合は「なし」)")
