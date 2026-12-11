@@ -614,6 +614,22 @@ def case_fresh_stale_dated(ctx: Ctx) -> list[str]:
     return problems
 
 
+def case_fresh_dated_archived_project(ctx: Ctx) -> list[str]:
+    # アーカイブ済みプロジェクトの日付つき記述は履歴として警告しない
+    problems: list[str] = []
+    (ctx.project / "hidden_files" / "メモ.md").write_text(
+        "# メモ\n\n現況（2020-01-01 時点）です。\n", encoding="utf-8")
+    list_file = ctx.workspace / "projects" / "PROJECT_LIST.md"
+    list_file.write_text(
+        list_file.read_text(encoding="utf-8").replace("進行中", "アーカイブ"),
+        encoding="utf-8")
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 0, "判定: 問題なし")
+    if "2020-01-01" in out:
+        problems.append("アーカイブ済みなのに鮮度警告が出ています")
+    return problems
+
+
 def _write_ledger(ctx: Ctx, confirmed: str) -> None:
     (ctx.project / "hidden_files" / "文書確認台帳.md").write_text(
         "# 文書確認台帳\n\n"
@@ -855,6 +871,128 @@ def case_incremental_code_change(ctx: Ctx) -> list[str]:
     return problems
 
 
+
+# --- 追加システム (宣言・台帳・自動発見: ルール25) ---
+
+_BUILTIN_ADDONS = [
+    ("本棚システム", "audit_shelf.py"),
+    ("メモリ管理", "audit_memory.py"),
+    ("GitHub配布管理", "audit_github.py"),
+    ("文書品質", "audit_docs.py"),
+    ("トークン予算制", "audit_budget.py"),
+]
+
+_SAMPLE_MODULE = """\"\"\"サンプル追加システム (テスト用)。\"\"\"
+from __future__ import annotations
+from audit_common import Results
+
+ADDON = {"name": "サンプル", "order": 90}
+
+
+def check(res: Results, ctx) -> None:
+    res.ok("[サンプル] 部品が動いています")
+"""
+
+
+def _write_declaration(ctx: Ctx, name: str, kind: str, part: str,
+                       missing: str = "エラー") -> None:
+    decl_dir = ctx.project / "hidden_files" / "宣言"
+    decl_dir.mkdir(parents=True, exist_ok=True)
+    (decl_dir / f"{name}.md").write_text(
+        f"# {name} 宣言\n\n"
+        f"- 名前：{name}\n- 種別：{kind}\n- 監査部品：{part}\n"
+        f"- 有効化の合図：常時\n- 必要な実体：テスト\n"
+        f"- 欠落時の扱い：{missing}\n- 所有：テスト_サンプル\n",
+        encoding="utf-8")
+
+
+def _write_registry(ctx: Ctx, extra_rows: list[tuple[str, str]]) -> None:
+    rows = [("ファイル監査システム本体", "本体")]
+    rows += [(name, "推奨追加") for name, _ in _BUILTIN_ADDONS]
+    rows += extra_rows
+    lines = ["# 追加システム台帳", "",
+             "| 名前 | 種別 | 実体の場所 | 有効化の合図 | 担当監査項目 | 所有 | 状態 |",
+             "|---|---|---|---|---|---|---|"]
+    for name, kind in rows:
+        lines.append(f"| {name} | {kind} | テスト | 常時 | テスト | テスト_サンプル | 有効 |")
+    (ctx.project / "hidden_files" / "追加システム台帳.md").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8")
+    for name, part in _BUILTIN_ADDONS:
+        _write_declaration(ctx, name, "推奨追加", part)
+
+
+def case_addon_discovery_ok(ctx: Ctx) -> list[str]:
+    problems: list[str] = []
+    _write_registry(ctx, [("サンプル", "独自追加")])
+    _write_declaration(ctx, "サンプル", "独自追加", "audit_sample.py")
+    (ctx.workspace / "監査コード" / "checks" / "audit_sample.py").write_text(
+        _SAMPLE_MODULE, encoding="utf-8")
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 0, "判定: 問題なし")
+    code, out = ctx.run(verbose=True)
+    ctx.expect(problems, code, out, 0, "[サンプル] 部品が動いています",
+               "[追加システム] サンプル: 宣言と台帳が一致")
+    return problems
+
+
+def case_addon_undeclared_module(ctx: Ctx) -> list[str]:
+    problems: list[str] = []
+    _write_registry(ctx, [])
+    (ctx.workspace / "監査コード" / "checks" / "audit_sample.py").write_text(
+        _SAMPLE_MODULE, encoding="utf-8")
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 1, "対応する宣言がありません")
+    return problems
+
+
+def case_addon_declaration_without_row(ctx: Ctx) -> list[str]:
+    problems: list[str] = []
+    _write_registry(ctx, [])
+    _write_declaration(ctx, "サンプル", "独自追加", "なし")
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 1, "台帳に登録がありません")
+    return problems
+
+
+def case_addon_row_without_declaration(ctx: Ctx) -> list[str]:
+    problems: list[str] = []
+    _write_registry(ctx, [("サンプル", "独自追加")])
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 1, "宣言がありません")
+    return problems
+
+
+def case_addon_missing_module(ctx: Ctx) -> list[str]:
+    problems: list[str] = []
+    _write_registry(ctx, [("サンプル", "独自追加"), ("予備", "独自追加")])
+    _write_declaration(ctx, "サンプル", "独自追加", "audit_missing.py")
+    _write_declaration(ctx, "予備", "独自追加", "audit_reserve.py",
+                       missing="対象外")
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 1, "宣言の部品 audit_missing.py が")
+    if "audit_reserve.py" in out and "ERROR" in out.split("audit_reserve.py")[0][-40:]:
+        problems.append("対象外のはずの部品欠落がエラーになっています")
+    return problems
+
+
+def case_addon_per_project_carry(ctx: Ctx) -> list[str]:
+    problems: list[str] = []
+    _write_registry(ctx, [("サンプル", "独自追加")])
+    _write_declaration(ctx, "サンプル", "独自追加", "audit_sample.py")
+    module = _SAMPLE_MODULE.replace(
+        "def check(res: Results, ctx) -> None:\n    res.ok(\"[サンプル] 部品が動いています\")",
+        "def check_project(res: Results, ctx, project) -> None:\n"
+        "    res.warn(f\"[サンプル] {project.name}: 合図があります\")")
+    (ctx.workspace / "監査コード" / "checks" / "audit_sample.py").write_text(
+        module, encoding="utf-8")
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 0, "WARN  [サンプル] テスト_サンプル")
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 0,
+               "[サンプル] テスト_サンプル: 合図があります (前回検出・変化なしのため再検査を省略)")
+    return problems
+
+
 # ケース名 -> (関数, 対象部品)。common は全ケース共通で暗黙に対象。
 CASES: dict[str, tuple] = {
     "healthy": (case_healthy, ["check_project", "cross", "shelf", "entry", "state"]),
@@ -878,44 +1016,51 @@ CASES: dict[str, tuple] = {
     "goal_assignment_mismatch": (case_goal_assignment_mismatch, ["cross"]),
     "goal_dir_without_goalmd": (case_goal_dir_without_goalmd, ["entry"]),
     "goal_named_folder_missing": (case_goal_named_folder_missing, ["entry"]),
-    "github_url_mismatch": (case_github_url_mismatch, ["check_project"]),
-    "github_bad_visibility": (case_github_bad_visibility, ["check_project"]),
-    "github_stray_file": (case_github_stray_file, ["check_project"]),
-    "github_history_missing": (case_github_history_missing, ["check_project"]),
-    "github_history_not_a_repo": (case_github_history_not_a_repo, ["check_project"]),
-    "release_pending_boundary": (case_release_pending_boundary, ["check_project"]),
-    "release_pending_over": (case_release_pending_over, ["check_project"]),
-    "release_pending_broken_encoding": (case_release_pending_broken_encoding, ["check_project"]),
-    "refs_missing_path": (case_refs_missing_path, ["refs"]),
-    "refs_missing_name": (case_refs_missing_name, ["refs"]),
-    "refs_exempt": (case_refs_exempt, ["refs"]),
-    "refs_ok": (case_refs_ok, ["refs"]),
-    "size_total_over": (case_size_total_over, ["shelf"]),
-    "size_entry_over": (case_size_entry_over, ["shelf"]),
-    "size_autocopy": (case_size_autocopy, ["shelf"]),
-    "anchor_check": (case_anchor_check, ["shelf"]),
-    "distribution_readme_version_mismatch": (case_distribution_readme_version_mismatch, ["project"]),
-    "refs_mention_not_declared": (case_refs_mention_not_declared, ["refs"]),
-    "fresh_index_listing_missing": (case_fresh_index_listing_missing, ["fresh"]),
-    "fresh_self_count_mismatch": (case_fresh_self_count_mismatch, ["fresh"]),
-    "fresh_pointer_stale": (case_fresh_pointer_stale, ["fresh"]),
-    "fresh_stale_dated": (case_fresh_stale_dated, ["fresh"]),
-    "fresh_dated_confirmed": (case_fresh_dated_confirmed, ["fresh"]),
-    "fresh_dated_confirmation_stale": (case_fresh_dated_confirmation_stale, ["fresh"]),
-    "budget_ok": (case_budget_ok, ["fresh"]),
-    "budget_missing_state": (case_budget_missing_state, ["fresh"]),
-    "budget_stale_state": (case_budget_stale_state, ["fresh"]),
-    "budget_disabled": (case_budget_disabled, ["fresh"]),
-    "budget_cron_disabled": (case_budget_cron_disabled, ["fresh"]),
-    "budget_hook_ok": (case_budget_hook_ok, ["fresh"]),
-    "budget_hook_disabled": (case_budget_hook_disabled, ["fresh"]),
-    "fresh_structure_divergence": (case_fresh_structure_divergence, ["fresh", "state"]),
-    "fresh_parts_list_mismatch": (case_fresh_parts_list_mismatch, ["fresh"]),
-    "distribution_ok": (case_distribution_ok, ["check_project"]),
-    "distribution_version_mismatch": (case_distribution_version_mismatch, ["check_project"]),
-    "distribution_zip_mismatch": (case_distribution_zip_mismatch, ["check_project"]),
+    "github_url_mismatch": (case_github_url_mismatch, ["github"]),
+    "github_bad_visibility": (case_github_bad_visibility, ["github"]),
+    "github_stray_file": (case_github_stray_file, ["github"]),
+    "github_history_missing": (case_github_history_missing, ["github"]),
+    "github_history_not_a_repo": (case_github_history_not_a_repo, ["github"]),
+    "release_pending_boundary": (case_release_pending_boundary, ["github"]),
+    "release_pending_over": (case_release_pending_over, ["github"]),
+    "release_pending_broken_encoding": (case_release_pending_broken_encoding, ["github"]),
+    "refs_missing_path": (case_refs_missing_path, ["docs"]),
+    "refs_missing_name": (case_refs_missing_name, ["docs"]),
+    "refs_exempt": (case_refs_exempt, ["docs"]),
+    "refs_ok": (case_refs_ok, ["docs"]),
+    "size_total_over": (case_size_total_over, ["memory"]),
+    "size_entry_over": (case_size_entry_over, ["memory"]),
+    "size_autocopy": (case_size_autocopy, ["memory"]),
+    "anchor_check": (case_anchor_check, ["memory"]),
+    "distribution_readme_version_mismatch": (case_distribution_readme_version_mismatch, ["github"]),
+    "refs_mention_not_declared": (case_refs_mention_not_declared, ["docs"]),
+    "fresh_index_listing_missing": (case_fresh_index_listing_missing, ["docs"]),
+    "fresh_self_count_mismatch": (case_fresh_self_count_mismatch, ["docs"]),
+    "fresh_pointer_stale": (case_fresh_pointer_stale, ["docs"]),
+    "fresh_stale_dated": (case_fresh_stale_dated, ["docs"]),
+    "fresh_dated_archived_project": (case_fresh_dated_archived_project, ["docs"]),
+    "fresh_dated_confirmed": (case_fresh_dated_confirmed, ["docs"]),
+    "fresh_dated_confirmation_stale": (case_fresh_dated_confirmation_stale, ["docs"]),
+    "budget_ok": (case_budget_ok, ["budget"]),
+    "budget_missing_state": (case_budget_missing_state, ["budget"]),
+    "budget_stale_state": (case_budget_stale_state, ["budget"]),
+    "budget_disabled": (case_budget_disabled, ["budget"]),
+    "budget_cron_disabled": (case_budget_cron_disabled, ["budget"]),
+    "budget_hook_ok": (case_budget_hook_ok, ["budget"]),
+    "budget_hook_disabled": (case_budget_hook_disabled, ["budget"]),
+    "fresh_structure_divergence": (case_fresh_structure_divergence, ["docs", "state"]),
+    "fresh_parts_list_mismatch": (case_fresh_parts_list_mismatch, ["docs"]),
+    "distribution_ok": (case_distribution_ok, ["github"]),
+    "distribution_version_mismatch": (case_distribution_version_mismatch, ["github"]),
+    "distribution_zip_mismatch": (case_distribution_zip_mismatch, ["github"]),
     "shelf_unregistered": (case_shelf_unregistered, ["shelf"]),
     "incremental_skip_and_carry": (case_incremental_skip_and_carry, ["state", "entry"]),
     "incremental_state_corrupt": (case_incremental_state_corrupt, ["state", "entry"]),
     "incremental_code_change": (case_incremental_code_change, ["state", "entry", "shelf"]),
+    "addon_discovery_ok": (case_addon_discovery_ok, ["addons", "entry"]),
+    "addon_undeclared_module": (case_addon_undeclared_module, ["addons"]),
+    "addon_declaration_without_row": (case_addon_declaration_without_row, ["addons"]),
+    "addon_row_without_declaration": (case_addon_row_without_declaration, ["addons"]),
+    "addon_missing_module": (case_addon_missing_module, ["addons"]),
+    "addon_per_project_carry": (case_addon_per_project_carry, ["addons", "state"]),
 }

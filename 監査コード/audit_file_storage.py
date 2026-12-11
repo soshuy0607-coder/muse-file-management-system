@@ -26,8 +26,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "checks"))
 from audit_common import (  # noqa: E402
     read_text_report,
     ALLOWED_AUDIT_DIRS,
-    AGENTS_CHAR_LIMIT,
-    AGENTS_FILE,
     ALLOWED_AUDIT_FILES,
     ALLOWED_PROJECTS_FILES,
     is_project_sync_record,
@@ -52,9 +50,7 @@ from audit_state import (  # noqa: E402
     save_state,
 )
 from audit_cross import collect_project_info, parse_project_list, project_list_problems  # noqa: E402
-from audit_shelf import check_anchors, check_shelves, check_sizes  # noqa: E402
-from audit_refs import check_references  # noqa: E402
-from audit_fresh import check_freshness  # noqa: E402
+from audit_addons import Ctx, check_registry, discover_addons  # noqa: E402
 
 
 def check_audit_dir(res: Results) -> None:
@@ -91,19 +87,6 @@ def check_audit_dir(res: Results) -> None:
             res.error(f"[監査構造] {dirname}/ に想定外のものがあります: {name}")
         if not bad_parts:
             res.ok(f"[監査構造] {dirname}/ の中身はPython部品のみ")
-
-
-def check_agents_size(res: Results) -> None:
-    """全体用AGENTS.md のサイズ (毎回読み込まれるため上限を警告で担保)。"""
-    if not AGENTS_FILE.is_file():
-        res.warn("[サイズ] 全体用AGENTS.md が見つかりません")
-        return
-    size = len(AGENTS_FILE.read_text(encoding="utf-8", errors="replace"))
-    if size > AGENTS_CHAR_LIMIT:
-        res.warn(f"[サイズ] 全体用AGENTS.md が上限超過です ({size} / {AGENTS_CHAR_LIMIT} 文字)。"
-                 "詳細は 監査コード/監査ルール.md へ移してください")
-    else:
-        res.ok(f"[サイズ] 全体用AGENTS.md は上限内 ({size} / {AGENTS_CHAR_LIMIT} 文字)")
 
 
 def check_list_cross(res: Results, disk: dict[str, Path]) -> None:
@@ -261,7 +244,10 @@ def main() -> int:
         res.ok("[直置き] workspace直下にファイルなし")
 
     check_audit_dir(res)
-    check_agents_size(res)
+
+    # 追加システム部品の自動発見と、宣言・台帳の照合 (ルール25)
+    addons = discover_addons(res)
+    check_registry(res, addons)
 
     if not PROJECTS.is_dir():
         res.error("[構成] projects/ がありません")
@@ -290,6 +276,8 @@ def main() -> int:
         res.ok(f"[全件] 全件監査を実施しました ({reason})")
     prev_projects: dict = state["projects"] if state else {}
     new_projects: dict[str, dict] = {}
+    ctx = Ctx(now)
+    ctx.prev_fresh = {rel: e.get("fresh_base") for rel, e in prev_projects.items()}
 
     def process(project: Path, rel: str) -> None:
         fp = project_fingerprint(project)
@@ -307,6 +295,12 @@ def main() -> int:
             return
         w0, e0 = len(res.warnings), len(res.errors)
         check_project(res, project)
+        for addon in addons:
+            if addon.check_project is not None:
+                try:
+                    addon.check_project(res, ctx, project)
+                except Exception as exc:  # 部品の不具合で監査全体を止めない
+                    res.error(f"[追加システム] {addon.name}: 部品の実行に失敗しました: {exc!r}")
         problems = ([{"level": "warn", "text": m} for m in res.warnings[w0:]]
                     + [{"level": "error", "text": m} for m in res.errors[e0:]])
         new_projects[rel] = {"fingerprint": fp,
@@ -316,6 +310,7 @@ def main() -> int:
 
     # 実在プロジェクト (相対パス -> フォルダ)。アーカイブは _archive/<名前>
     disk: dict[str, Path] = {}
+    ctx.disk = disk
     projects = [p for p in sorted(PROJECTS.iterdir()) if p.is_dir() and p.name != "_archive"]
     for project in projects:
         disk[project.name] = project
@@ -338,16 +333,15 @@ def main() -> int:
     if not save_state(new_state):
         res.warn("[状態] 監査の状態を保存できませんでした (次回は全件監査になります)")
 
-    check_shelves(res)
-    check_sizes(res)
-    check_anchors(res)
     check_list_cross(res, disk)
     check_goal_structure(res)
-    check_references(res)
-    check_freshness(
-        res,
-        {rel: e.get("fresh_base") for rel, e in prev_projects.items()},
-        {rel: e.get("fresh_base") for rel, e in new_projects.items()})
+    ctx.new_fresh = {rel: e.get("fresh_base") for rel, e in new_projects.items()}
+    for addon in addons:
+        if addon.check is not None:
+            try:
+                addon.check(res, ctx)
+            except Exception as exc:  # 部品の不具合で監査全体を止めない
+                res.error(f"[追加システム] {addon.name}: 部品の実行に失敗しました: {exc!r}")
 
     report(res, len(projects), [p.name for p in projects], len(archived), verbose)
     return 1 if res.errors else 0

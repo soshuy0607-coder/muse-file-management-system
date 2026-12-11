@@ -43,10 +43,13 @@ PART_FILES = {
     "common": CODE_ROOT / "checks" / "audit_common.py",
     "check_project": CODE_ROOT / "checks" / "audit_check_project.py",
     "cross": CODE_ROOT / "checks" / "audit_cross.py",
-    "shelf": CODE_ROOT / "checks" / "audit_shelf.py",
     "state": CODE_ROOT / "checks" / "audit_state.py",
-    "refs": CODE_ROOT / "checks" / "audit_refs.py",
-    "fresh": CODE_ROOT / "checks" / "audit_fresh.py",
+    "addons": CODE_ROOT / "checks" / "audit_addons.py",
+    "shelf": CODE_ROOT / "checks" / "audit_shelf.py",
+    "memory": CODE_ROOT / "checks" / "audit_memory.py",
+    "github": CODE_ROOT / "checks" / "audit_github.py",
+    "docs": CODE_ROOT / "checks" / "audit_docs.py",
+    "budget": CODE_ROOT / "checks" / "audit_budget.py",
     "entry": CODE_ROOT / "audit_file_storage.py",
 }
 
