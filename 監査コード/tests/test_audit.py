@@ -50,6 +50,7 @@ PART_FILES = {
     "github": CODE_ROOT / "checks" / "audit_github.py",
     "docs": CODE_ROOT / "checks" / "audit_docs.py",
     "budget": CODE_ROOT / "checks" / "audit_budget.py",
+    "settings": CODE_ROOT / "checks" / "audit_settings.py",
     "entry": CODE_ROOT / "audit_file_storage.py",
 }
 

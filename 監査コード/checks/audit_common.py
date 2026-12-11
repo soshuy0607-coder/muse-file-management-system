@@ -86,15 +86,26 @@ class Results:
         self.errors: list[str] = []
         self.warnings: list[str] = []
         self.oks: list[str] = []
+        # オンオフ細分化の設定 (audit_settings.Settings)。入口が
+        # 最初に差し込む。None の間は全て有効 (現行と同一)。
+        self.settings = None
+
+    def _emit(self, level: str, msg: str) -> None:
+        if self.settings is not None:
+            level = self.settings.apply(level, msg)
+            if level is None:
+                return
+        {"error": self.errors, "warn": self.warnings,
+         "ok": self.oks}[level].append(msg)
 
     def error(self, msg: str) -> None:
-        self.errors.append(msg)
+        self._emit("error", msg)
 
     def warn(self, msg: str) -> None:
-        self.warnings.append(msg)
+        self._emit("warn", msg)
 
     def ok(self, msg: str) -> None:
-        self.oks.append(msg)
+        self._emit("ok", msg)
 
 
 def read_text_report(res: "Results", path: Path, label: str) -> str | None:

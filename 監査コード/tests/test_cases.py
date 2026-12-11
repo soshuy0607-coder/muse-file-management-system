@@ -1010,6 +1010,113 @@ def case_parent_layout(ctx: Ctx) -> list[str]:
     ctx.expect(problems, code, out, 1, "親フォルダ直下", "親フォルダ名「テスト」で始まっていません")
     return problems
 
+# --- オンオフ細分化 (監査設定.json) ---
+
+def _write_settings(ctx: Ctx, data) -> None:
+    path = ctx.project / "hidden_files" / "監査設定.json"
+    path.write_text(data if isinstance(data, str)
+                    else json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+
+def case_settings_system_disabled(ctx: Ctx) -> list[str]:
+    # 本棚を壊しても、システムを無効化すれば対象外になり明示される
+    problems: list[str] = []
+    (ctx.home / "本棚" / "agents" / "未登録.md").write_text("# 未登録\n", encoding="utf-8")
+    _write_settings(ctx, {"systems": {"本棚システム": False}})
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 0, "[設定] 本棚システム: 無効化中", "判定: 問題なし")
+    if "ERROR  [本棚]" in out:
+        problems.append("無効化したシステムのエラーが出ています")
+    return problems
+
+
+def case_settings_rule_off(ctx: Ctx) -> list[str]:
+    # ルール8 (曖昧なファイル名) を無効化すると警告が抑制され明示される
+    problems: list[str] = []
+    (ctx.project / "files" / "final.txt").write_text("x", encoding="utf-8")
+    _write_settings(ctx, {"rules": {"8": "off"}})
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 0, "[設定] ルール8: 無効化中")
+    if "WARN  [ファイル名]" in out:
+        problems.append("無効化したルールの警告が出ています")
+    return problems
+
+
+def case_settings_rule_warn_downgrade(ctx: Ctx) -> list[str]:
+    # ルール9 (一覧照合) を警告へ降格するとエラーにならない
+    problems: list[str] = []
+    text = (ctx.workspace / "projects" / "PROJECT_LIST.md").read_text(encoding="utf-8")
+    lines = [ln for ln in text.splitlines() if "テスト_サンプル" not in ln]
+    (ctx.workspace / "projects" / "PROJECT_LIST.md").write_text(
+        "\n".join(lines) + "\n", encoding="utf-8")
+    _write_settings(ctx, {"rules": {"9": "warn"}})
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 0, "WARN  [一覧]", "[設定] ルール9: 警告へ降格中")
+    if "ERROR  [一覧]" in out:
+        problems.append("降格したルールのエラーが出ています")
+    return problems
+
+
+def case_settings_exclusion(ctx: Ctx) -> list[str]:
+    # 特定プロジェクトだけルール8の対象外にする (理由必須)
+    problems: list[str] = []
+    (ctx.project / "files" / "final.txt").write_text("x", encoding="utf-8")
+    _write_settings(ctx, {"exclusions": [
+        {"rule": 8, "project": "テスト_サンプル", "reason": "旧作品のため"}]})
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 0, "対象外 (理由: 旧作品のため)")
+    if "WARN  [ファイル名]" in out:
+        problems.append("除外したプロジェクトの警告が出ています")
+    return problems
+
+
+def case_settings_exclusion_no_reason(ctx: Ctx) -> list[str]:
+    problems: list[str] = []
+    _write_settings(ctx, {"exclusions": [{"rule": 8, "project": "テスト_サンプル"}]})
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 1, "[設定]", "reason がありません")
+    return problems
+
+
+def case_settings_unknown_system(ctx: Ctx) -> list[str]:
+    problems: list[str] = []
+    _write_settings(ctx, {"systems": {"存在しないシステム": False}})
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 1, "[設定]", "知らないシステム名です")
+    return problems
+
+
+def case_settings_unknown_rule(ctx: Ctx) -> list[str]:
+    problems: list[str] = []
+    _write_settings(ctx, {"rules": {"99": "off"}})
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 1, "[設定]", "知らないルール番号です")
+    return problems
+
+
+def case_settings_broken_json(ctx: Ctx) -> list[str]:
+    # 壊れた設定はエラーになり、設定は適用されない (問題が隠れない)
+    problems: list[str] = []
+    (ctx.project / "files" / "final.txt").write_text("x", encoding="utf-8")
+    _write_settings(ctx, "{壊れたJSON")
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 1, "[設定]", "WARN  [ファイル名]")
+    return problems
+
+
+def case_settings_change_forces_full(ctx: Ctx) -> list[str]:
+    # 設定を変えると増分監査の省略をやり直す (全件監査に倒れる)
+    problems: list[str] = []
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 0, "[全件]")
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 0, "省略 1/1件")
+    _write_settings(ctx, {"rules": {"8": "off"}})
+    code, out = ctx.run()
+    ctx.expect(problems, code, out, 0, "[全件]")
+    return problems
+
+
 # ケース名 -> (関数, 対象部品)。common は全ケース共通で暗黙に対象。
 CASES: dict[str, tuple] = {
     "healthy": (case_healthy, ["check_project", "cross", "shelf", "entry", "state"]),
@@ -1081,4 +1188,13 @@ CASES: dict[str, tuple] = {
     "addon_missing_module": (case_addon_missing_module, ["addons"]),
     "addon_per_project_carry": (case_addon_per_project_carry, ["addons", "state"]),
     "parent_layout": (case_parent_layout, ["entry"]),
+    "settings_system_disabled": (case_settings_system_disabled, ["settings", "addons", "shelf"]),
+    "settings_rule_off": (case_settings_rule_off, ["settings", "check_project"]),
+    "settings_rule_warn_downgrade": (case_settings_rule_warn_downgrade, ["settings", "cross"]),
+    "settings_exclusion": (case_settings_exclusion, ["settings", "check_project"]),
+    "settings_exclusion_no_reason": (case_settings_exclusion_no_reason, ["settings"]),
+    "settings_unknown_system": (case_settings_unknown_system, ["settings", "addons"]),
+    "settings_unknown_rule": (case_settings_unknown_rule, ["settings"]),
+    "settings_broken_json": (case_settings_broken_json, ["settings", "check_project"]),
+    "settings_change_forces_full": (case_settings_change_forces_full, ["settings", "state", "entry"]),
 }

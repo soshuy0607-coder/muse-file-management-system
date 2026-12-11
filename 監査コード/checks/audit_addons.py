@@ -32,6 +32,15 @@ REGISTRY_NAME = "追加システム台帳.md"
 DECL_DIR = Path("hidden_files") / "宣言"
 FIELD_RE = re.compile(r"^-\s*([^：:]+)[：:]\s*(.*)$")
 ADDON_KINDS = ("推奨追加", "独自追加")
+# 台帳が無い環境でシステムを無効化したときの担当ルールの控え。
+# 台帳がある環境では台帳の「担当監査項目」が正で、こちらは使わない。
+KNOWN_ADDON_RULES = {
+    "本棚システム": {15},
+    "メモリ管理": {14, 22, 23},
+    "GitHub配布管理": {16, 17, 19},
+    "文書品質": {20, 21},
+    "トークン予算制": {24},
+}
 
 
 class Ctx:
@@ -147,19 +156,49 @@ def _load_registry(res: Results) -> dict[str, dict[str, str]] | None:
     return rows
 
 
-def check_registry(res: Results, addons: list[Addon]) -> None:
+def check_registry(res: Results, addons: list[Addon], settings=None) -> None:
     """25. 追加システムの宣言と台帳の照合。
 
     宣言が正、台帳は索引。台帳が無い環境は対象外 (任意参加)。
+    設定 (監査設定.json) で無効化されたシステムは照合の対象外とし、
+    「無効化中」として明示する。知らないシステム名の指定はエラー。
     """
     registry = _load_registry(res)
+    decls = _load_declarations(res) if registry is not None else {}
+    disabled: set[str] = set()
+    if settings is not None and settings.systems:
+        known = set(decls) | set(registry or {}) | {a.name for a in addons}
+        for name in sorted(settings.systems):
+            row = (registry or {}).get(name)
+            if row is not None and row["種別"] == "本体":
+                res.error(f"[設定] {name}: 本体は無効化できません")
+                settings.systems[name] = True
+            elif name not in known:
+                res.error(f"[設定] {name}: 知らないシステム名です "
+                          "(宣言・台帳・部品のいずれにもありません)")
+                settings.systems[name] = True
+        disabled = set(settings.disabled_systems())
+        for name in sorted(disabled):
+            res.ok(f"[設定] {name}: 無効化中 (監査設定.json)")
+            row = (registry or {}).get(name)
+            # 担当ルールの指摘自体も対象外にする (増分監査で
+            # 引き継いだ前回の問題が残らないように)
+            if row is not None:
+                settings.disabled_rules.update(
+                    int(n) for n in re.findall(r"ルール(\d+)", row["担当監査項目"]))
+            else:
+                settings.disabled_rules.update(KNOWN_ADDON_RULES.get(name, set()))
     if registry is None:
         return
-    decls = _load_declarations(res)
     by_file = {a.filename: a for a in addons}
     declared_files: set[str] = set()
 
     for name, decl in sorted(decls.items()):
+        if name in disabled:
+            part = decl.get("監査部品", "なし")
+            if part not in ("", "なし"):
+                declared_files.add(part)
+            continue
         row = registry.get(name)
         if row is None:
             res.error(f"[追加システム] {name}: 宣言があるのに台帳に登録がありません")
@@ -188,10 +227,14 @@ def check_registry(res: Results, addons: list[Addon]) -> None:
         res.ok(f"[追加システム] {name}: 宣言と台帳が一致 (部品 {part})")
 
     for name, row in sorted(registry.items()):
+        if name in disabled:
+            continue
         if row["種別"] in ADDON_KINDS and name not in decls:
             res.error(f"[追加システム] {name}: 台帳に登録があるのに宣言がありません")
 
     for addon in addons:
+        if addon.name in disabled:
+            continue
         if addon.filename not in declared_files:
             res.error(f"[追加システム] {addon.name}: 部品 {addon.filename} に"
                       "対応する宣言がありません")

@@ -53,6 +53,7 @@ from audit_state import (  # noqa: E402
 )
 from audit_cross import collect_project_info, parse_project_list, project_list_problems  # noqa: E402
 from audit_addons import Ctx, check_registry, discover_addons  # noqa: E402
+from audit_settings import load_settings  # noqa: E402
 
 
 def check_audit_dir(res: Results) -> None:
@@ -237,6 +238,10 @@ def main() -> int:
     verbose = "--verbose" in sys.argv
     validate_root()
     res = Results()
+    # オンオフ細分化の設定 (監査設定.json)。無ければ全て有効で現行同一。
+    # 結果の集計側 (Results) で無効化・降格・除外を適用する。
+    settings = load_settings(res)
+    res.settings = settings
     # workspace/ 直下 (ファイルは置かない)
     loose_root = [e.name for e in sorted(ROOT.iterdir())
                   if e.is_file() and e.name not in ALLOWED_ROOT_FILES]
@@ -249,10 +254,14 @@ def main() -> int:
 
     # 追加システム部品の自動発見と、宣言・台帳の照合 (ルール25)
     addons = discover_addons(res)
-    check_registry(res, addons)
+    check_registry(res, addons, settings)
+    # 設定で無効化されたシステムの部品は実行しない
+    addons = [a for a in addons if settings.system_enabled(a.name)]
 
     if not PROJECTS.is_dir():
         res.error("[構成] projects/ がありません")
+        for line in settings.summary_lines():
+            res.ok(line)
         report(res, verbose=verbose)
         return 1
 
@@ -283,7 +292,8 @@ def main() -> int:
     # 増分監査: 変化のないプロジェクトは個別チェックを省略し、
     # 前回の問題は引き継いで表示する。判断はコード自身が行う。
     now = datetime.now().astimezone()
-    code_fp = audit_code_fingerprint()
+    # 設定が変わったら省略判断をやり直す (全件監査に倒す)
+    code_fp = audit_code_fingerprint() + settings.fingerprint
     state = load_state()
     reason = full_audit_reason(state, code_fp, now)
     full = reason is not None
@@ -358,6 +368,10 @@ def main() -> int:
                 addon.check(res, ctx)
             except Exception as exc:  # 部品の不具合で監査全体を止めない
                 res.error(f"[追加システム] {addon.name}: 部品の実行に失敗しました: {exc!r}")
+
+    # 無効化・降格・除外の明示 (黙って消えないための歯止め)
+    for line in settings.summary_lines():
+        res.ok(line)
 
     names = [rel.split('/')[-1] for rel in disk if not rel.startswith('_archive/')]
     report(res, len(names), names, len(archived), verbose)
